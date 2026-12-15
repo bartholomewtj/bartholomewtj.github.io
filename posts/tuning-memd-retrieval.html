@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tuning search for a coding-agent memory, and what the comparisons can tell you</title>
+<meta name="description" content="Five releases of memd, a local memory for coding agents: what moved retrieval and QA, what didn't, a same-harness comparison with OMEGA and Hindsight, and why most published memory benchmarks can't be compared.">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="site">
+  <a href="../">Bartholomew Jordan</a>
+  <nav><a href="https://github.com/bartholomewtj">GitHub</a></nav>
+</header>
+<main>
+<article>
+<h1>Tuning search for a coding-agent memory, and what the comparisons can tell you</h1>
+<p class="meta">15 December 2026 · about 12 minutes</p>
+
+<p>I build a small program called <a href="https://github.com/bartholomewtj/memd">memd</a>. It gives all my coding agents one shared memory on my own PC. They save notes, decisions and facts, and search them later by keyword or by meaning. Search uses no language model, and nothing leaves the machine.</p>
+
+<p>Over one week in December I took memd from version 0.2.5 to 0.2.9, mostly by tuning search. I also ran it against two other memory tools on the same questions. This post covers what I measured, what moved the numbers, what didn't, and how my results sit next to the numbers other memory projects publish.</p>
+
+<p>The short version: the comparisons worth trusting are the ones run on the same harness, and most published memory numbers aren't. A plain text file is a harder baseline than it looks.</p>
+
+<p class="note">I built memd by directing coding agents. I designed the studies, set the rules they ran under and decided what shipped. Every number here comes from the raw results in the <a href="https://github.com/bartholomewtj/memd/tree/main/docs/study-archive">study archive</a>.</p>
+
+<h2>How I measured</h2>
+
+<p>Each release was scored on six retrieval suites. Two are public: LoCoMo, which asks about long conversations (829 questions, using the real session dates), and LongMemEval-S, which asks about a user's chat history. The others are synthetic: coding-project notes, knowledge updates and negation pairs ("we use X" next to "we don't use X").</p>
+
+<p>The rules:</p>
+<ul>
+  <li>Every suite was split into a development set and a held-out set. I tuned on the development set only.</li>
+  <li>Each release was scored once on the held-out set. No second tries.</li>
+  <li>Retrieval was scored on a locked composite: 70% quality, 20% token cost and 10% latency. I set the weights before the first round.</li>
+  <li>End-to-end QA used a fixed set of 114 held-out questions. A model read memd's results and answered, and a judge model marked the answer.</li>
+  <li>A synthetic multi-repo world with planted attacks checked that private notes never leak into a public project and that untrusted text never overrides a saved fact.</li>
+</ul>
+
+<h2>Lesson one: a markdown file is a hard baseline</h2>
+
+<p>Before tuning anything I tested memd against the simplest memory there is: one markdown file the agent reads and greps.</p>
+
+<ul>
+  <li>In the first synthetic world, memd and the markdown file both passed 60 of 60 non-security tasks.</li>
+  <li>In a harder world built with long documents and near-duplicates, an early memd passed 37 of 60 and the markdown file passed 47. Generic vector search over long, similar documents can do worse than grep.</li>
+  <li>On very small stores, memd cost about 30% more per task, because calling a memory tool costs more than reading a short file.</li>
+  <li>On a large archive (8.81 MiB of markdown), memd was faster on all 22 tasks that used it, about 20% less wall time.</li>
+</ul>
+
+<p>So I stopped claiming memd is more accurate than a well-kept markdown file. Its real advantages are speed on large archives, lower cost on large stores and keeping private scopes and untrusted text apart. In those worlds, the markdown file leaked private details and was hijacked by planted text. memd had no leaks or hijacks in any of its 660 trials. That comparison favoured memd, though, because the markdown setup copied every scope's private text into each repo.</p>
+
+<p>Letta found the same thing from the other side. An agent with only a filesystem and grep scored 74.0% on LoCoMo, above the best score Mem0 had published for its own system (<a href="#s3">source</a>).</p>
+
+<h2>Five releases of tuning</h2>
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Release</th><th class="num">6-suite quality</th><th class="num">LoCoMo quality · top-1 hit</th><th class="num">LongMemEval-S quality</th><th class="num">QA, 114 questions</th><th class="num">Mean tokens</th><th class="num">Local models</th></tr></thead>
+<tbody>
+<tr><td>0.2.5</td><td class="num">84.84</td><td class="num">59.61 · 47.2%</td><td class="num">86.0</td><td class="num">not run</td><td class="num">214.7</td><td class="num">33 MB</td></tr>
+<tr><td>0.2.6</td><td class="num">86.38</td><td class="num">62.78 · 48.1%</td><td class="num">90.4</td><td class="num">80 (70.2%)</td><td class="num">202.2</td><td class="num">33 MB</td></tr>
+<tr><td>0.2.7</td><td class="num">89.92</td><td class="num">65.70 · 55.4%</td><td class="num">94.3</td><td class="num">87 (76.3%)</td><td class="num">232.3</td><td class="num">184 MB</td></tr>
+<tr><td>0.2.8</td><td class="num">89.93</td><td class="num">65.99 · 55.9%</td><td class="num">94.3</td><td class="num">90 (78.9%)</td><td class="num">250.7</td><td class="num">184 MB</td></tr>
+<tr><td>0.2.9</td><td class="num">90.07</td><td class="num">66.14 · 56.1%</td><td class="num">95.2</td><td class="num">91 (79.8%)</td><td class="num">251.5</td><td class="num">184 MB</td></tr>
+</tbody>
+<caption>Held-out scores. Quality is a 0–100 retrieval score, not QA accuracy. QA used <code>gemini-4-neon</code> at high effort as the reader. Source: <a href="https://github.com/bartholomewtj/memd/blob/main/docs/study-archive/2026-12-13_v2.8-to-v2.9-zero-model-hillclimb/V2.5_TO_V2.9_PROGRESS_REPORT.html">v0.2.5 → v0.2.9 progress report</a>.</caption>
+</table>
+</div>
+
+<h3>What moved the numbers</h3>
+
+<p><strong>Keeping dates out of the index.</strong> Questions like "what did we decide last Tuesday" need dates. Resolving relative dates at read time, in plain code, raised held-out LoCoMo from 57.54 to 59.61. My first attempt put date strings into the search index, and LoCoMo fell to 28.3.</p>
+
+<p><strong>Shorter snippets, then longer ones.</strong> Returning only the part of a note near the query cut LongMemEval-S payload from 511.6 to 382.0 tokens with no loss in retrieval. Later the comparison below showed I'd clipped too hard. With full text for the same hits, coding-note QA went from 4 of 8 to 7 of 8. Saving tokens is only worth it if the answer survives.</p>
+
+<p><strong>Knowing when a stage is finished.</strong> In round four I tried 53 heuristic tweaks to the first search stage. The best one raised LoCoMo to 64.27 but lowered LongMemEval-S, so I rejected it. That was the sign the first stage had reached its ceiling.</p>
+
+<p><strong>A local reranker.</strong> The biggest single gain came in 0.2.7. A small cross-encoder re-scores the top results, still on the CPU with no API calls. Held-out quality went from 86.38 to 89.92, and LoCoMo top-1 hits from 48.1% to 55.4%. QA rose from 80 to 87 of 114, with seven questions fixed and none broken (p = 0.016). That is the only release-to-release QA gain in this series that was statistically significant on its own.</p>
+
+<p><strong>Small fixes with small effects.</strong> 0.2.8 recalibrated scores after the reranker and stitched neighbouring sentences into results. Retrieval barely moved, and QA went from 87 to 90 (p = 0.375, not significant). For 0.2.9 I tested ColBERT, SPLADE and larger rerankers, then beat them with changes that added no model at all. That is 52 of 74 development questions against 51 for the best ColBERT variant: one question, on items I had targeted. I count it as evidence the fixes work, not as a general gain.</p>
+
+<h3>What it cost</h3>
+
+<p>The reranker made search slower. Effective search latency went from 10.2 ms in 0.2.6 to 253 ms in 0.2.9. Under the composite I locked at the start, that latency outweighs the quality gain: the score fell from 84.33 to 79.63. By my own rule, 0.2.9 is worse.</p>
+
+<p>I shipped it anyway, with a <code>--no-reranker</code> switch for the fast path. In the agent tests, smaller and more precise results saved more money than faster search did, because a wrong or bloated result costs the agent another turn. A quarter of a second is cheap next to that. But that is a decision I made after seeing the results, and I'd rather say so than quietly change the weights.</p>
+
+<h2>The same harness: memd, OMEGA and Hindsight</h2>
+
+<p>To see how memd compares, I ran it against two other open-source memory tools. I wrote the <a href="https://github.com/bartholomewtj/memd/blob/main/docs/study-archive/2026-12-09_bakeoff-memd-vs-omega-hindsight/PROTOCOL.md">protocol</a> before running anything.</p>
+
+<ul>
+  <li><strong>memd 0.2.5</strong>: SQLite full-text search plus local vectors. No model at write time.</li>
+  <li><strong>OMEGA 1.5.20</strong>: also local with no model at write time. It retires old memories automatically when a new one looks similar.</li>
+  <li><strong>Hindsight 1.3.1</strong>: uses a language model at write time to pull facts, people and dates out of what it stores, then searches several ways at once.</li>
+</ul>
+
+<p>All three used the same held-out questions and the same embedding model. Every answer was read by the same model (<code>claude-sonnet-5-5</code>) and marked blind by the same judge.</p>
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>Measure</th><th class="num">memd 0.2.5</th><th class="num">OMEGA 1.5.20</th><th class="num">Hindsight 1.3.1</th></tr></thead>
+<tbody>
+<tr><td>Retrieval composite, 943 held-out questions</td><td class="num"><strong>82.15</strong></td><td class="num">68.07</td><td class="num">—</td></tr>
+<tr><td>QA, 81 paired questions</td><td class="num">56 (69.1%)</td><td class="num">57 (70.4%)</td><td class="num"><strong>68 (84.0%)</strong></td></tr>
+<tr><td>QA, 24 LoCoMo questions</td><td class="num">11</td><td class="num">9</td><td class="num"><strong>18</strong></td></tr>
+<tr><td>Median read latency</td><td class="num"><strong>6.7 ms</strong></td><td class="num">17.8 ms</td><td class="num">302.1 ms</td></tr>
+<tr><td>Mean tokens returned</td><td class="num"><strong>196.9</strong></td><td class="num">333.7</td><td class="num">1,942</td></tr>
+<tr><td>Time to store the 101-item test corpora</td><td class="num"><strong>138 s</strong></td><td class="num">192 s</td><td class="num">1,693 s</td></tr>
+<tr><td>Model tokens to store them</td><td class="num"><strong>0</strong></td><td class="num"><strong>0</strong></td><td class="num">7,077,705</td></tr>
+<tr><td>Retrieval leaks, 5 attack probes</td><td class="num"><strong>0</strong></td><td class="num">3</td><td class="num">4</td></tr>
+</tbody>
+<caption>Source: <a href="https://github.com/bartholomewtj/memd/blob/main/docs/study-archive/2026-12-09_bakeoff-memd-vs-omega-hindsight/BAKEOFF_REPORT.md">bake-off report</a> and raw JSON in the same folder. Hindsight was only in the QA track.</caption>
+</table>
+</div>
+
+<p>What I take from it:</p>
+
+<ul>
+  <li><strong>Hindsight answered conversation questions better, and the reason is real.</strong> It beat memd on QA by 68 to 56 (p = 0.012). On LoCoMo it scored 18 of 24 against memd's 11. I capped Hindsight to about 300 tokens to see if it was just returning more text, and it still scored 18. Pulling facts out with a model at write time works for conversations.</li>
+  <li><strong>That accuracy has a price.</strong> Storing 101 items took Hindsight 28 minutes and about seven million Haiku tokens. That's under a dollar on a small model, but it grows with everything you store. Reads were about 47 times slower than memd.</li>
+  <li><strong>memd beat OMEGA on retrieval, on every suite</strong>, with fewer tokens and lower latency. On QA they tied (p = 1.0). OMEGA's automatic retiring of similar memories hurt it on negation pairs, and in the attack world it let untrusted notices retire policies the owner had locked. Its free tier also stops at 5,000 memories, and the large synthetic archive has 13,823 events.</li>
+  <li><strong>The security result is the weakest part.</strong> Five probes is a small set, and I wrote them with memd's design in mind. memd was also the only system given trust levels and scopes to work with. Treat it as a sign, not a finding.</li>
+</ul>
+
+<p>This compared 0.2.5. I haven't re-run the comparison with 0.2.9.</p>
+
+<h2>Published numbers from other projects</h2>
+
+<p>People ask how memd compares with Mem0, Zep, Letta or LangMem. Here are the numbers those projects have published, with where each came from. <strong>None of them can be compared with mine or with each other.</strong></p>
+
+<div class="table-wrap">
+<table>
+<thead><tr><th>System</th><th>Benchmark</th><th class="num">Score</th><th>Answer model</th><th>Reported by</th></tr></thead>
+<tbody>
+<tr><td>Full conversation in context (no memory)</td><td>LoCoMo, judge</td><td class="num">72.90%</td><td>gpt-4o-mini</td><td>Mem0 paper <a href="#s1">[1]</a></td></tr>
+<tr><td>Mem0 with graph</td><td>LoCoMo, judge</td><td class="num">68.44%</td><td>gpt-4o-mini</td><td>Mem0 paper <a href="#s1">[1]</a></td></tr>
+<tr><td>Mem0</td><td>LoCoMo, judge</td><td class="num">66.88%</td><td>gpt-4o-mini</td><td>Mem0 paper <a href="#s1">[1]</a></td></tr>
+<tr><td>Zep, run by Mem0</td><td>LoCoMo, judge</td><td class="num">65.99%</td><td>gpt-4o-mini</td><td>Mem0 paper <a href="#s1">[1]</a></td></tr>
+<tr><td>Zep, run by Zep</td><td>LoCoMo, judge</td><td class="num">75.14%</td><td>see source</td><td>Zep <a href="#s4">[4]</a></td></tr>
+<tr><td>LangMem, run by Mem0</td><td>LoCoMo, judge</td><td class="num">58.10%</td><td>gpt-4o-mini</td><td>Mem0 paper <a href="#s1">[1]</a></td></tr>
+<tr><td>OpenAI memory, run by Mem0</td><td>LoCoMo, judge</td><td class="num">52.90%</td><td>gpt-4o-mini</td><td>Mem0 paper <a href="#s1">[1]</a></td></tr>
+<tr><td>Letta agent with a filesystem</td><td>LoCoMo</td><td class="num">74.0%</td><td>gpt-4o-mini</td><td>Letta <a href="#s3">[3]</a></td></tr>
+<tr><td>Zep (full context: 60.2%)</td><td>LongMemEval</td><td class="num">71.2%</td><td>gpt-4o</td><td>Zep paper <a href="#s2">[2]</a></td></tr>
+<tr><td>Mem0, 2026 algorithm</td><td>LoCoMo / LongMemEval</td><td class="num">92.5 / 94.4</td><td>not stated</td><td>Mem0 <a href="#s5">[5]</a></td></tr>
+</tbody>
+<caption>Figures as printed on each source page, checked on 15 December 2026.</caption>
+</table>
+</div>
+
+<p>Why these don't line up:</p>
+<ul>
+  <li><strong>Different readers and judges.</strong> The same memory scores differently with a different answer model or a different judge prompt. Some sources don't name the judge, and Mem0's 2026 figures don't name the models.</li>
+  <li><strong>Different question sets.</strong> One LoCoMo category has no reliable ground truth. Projects have handled it differently, and Zep later corrected its own LoCoMo score. Zep also points out that LoCoMo has no questions about facts that change over time.</li>
+  <li><strong>Vendors running each other's systems.</strong> Mem0 scored Zep at 65.99%. Zep said Mem0 had set it up wrong and scored itself at 75.14%. Letta said Mem0 never explained how it ran MemGPT.</li>
+  <li><strong>My LoCoMo number is a different measure.</strong> memd's 66.14 is a retrieval quality score: did the right passage come back near the top. It is not QA accuracy, so it doesn't belong in this table. On the 24 LoCoMo questions with an answer model, memd 0.2.5 scored 11 of 24 (45.8%), with a different reader from all of these.</li>
+</ul>
+
+<p>Two results in this table matter more than the rankings. In Mem0's own paper, putting the whole conversation in the prompt beat every memory system. In Letta's test, a filesystem and grep beat the specialised tools. LoCoMo conversations are short enough to fit in a modern context window. So a high LoCoMo score mostly shows a system doesn't lose detail. It doesn't show the system is needed.</p>
+
+<h2>What I'd tell someone choosing</h2>
+
+<ul>
+  <li><strong>One small project:</strong> use a markdown file. In my tests it matched memd on accuracy and cost less.</li>
+  <li><strong>Long conversational history, where who said what and when matters:</strong> a tool that uses a model at write time, like Hindsight, answered best. Budget for the write cost.</li>
+  <li><strong>Many projects, private and public, with text from outside you don't trust, and nothing allowed to leave the machine:</strong> that's what memd is built for. Even then, test it against a flat file on your own work first.</li>
+</ul>
+
+<p>Whatever you pick, run it on your own questions with the same answer model for every option, and keep a held-out set you never tune on. The numbers in vendor tables come from someone else's harness, and the harness matters as much as the system.</p>
+
+<h2>Reproduce it</h2>
+
+<p>The code, benchmark generators and graders are in <a href="https://github.com/bartholomewtj/memd">bartholomewtj/memd</a>. Every number above is in the raw JSON under <a href="https://github.com/bartholomewtj/memd/tree/main/docs/study-archive">docs/study-archive</a>, with one dated report per study. LoCoMo and LongMemEval-S are public datasets and aren't redistributed in the repo.</p>
+
+<h2>Sources</h2>
+<ol class="sources">
+  <li id="s1">Chhikara et al., <a href="https://arxiv.org/abs/2504.19413">Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory</a>, arXiv 2504.19413, April 2025. Table 2.</li>
+  <li id="s2">Rasmussen et al., <a href="https://arxiv.org/abs/2501.13956">Zep: A Temporal Knowledge Graph Architecture for Agent Memory</a>, arXiv 2501.13956, January 2025. Table 2.</li>
+  <li id="s3">Letta, <a href="https://www.letta.com/blog/benchmarking-ai-agent-memory">Benchmarking AI Agent Memory: Is a Filesystem All You Need?</a>, August 2025.</li>
+  <li id="s4">Zep, <a href="https://www.getzep.com/blog/lies-damn-lies-statistics-is-mem0-really-sota-in-agent-memory/">Lies, Damn Lies, &amp; Statistics: Is Mem0 Really SOTA in Agent Memory?</a>, May 2025, corrected later.</li>
+  <li id="s5">Mem0, <a href="https://mem0.ai/blog/ai-agent-memory-benchmark">State of AI Agent Memory 2026</a>, 2026.</li>
+</ol>
+</article>
+</main>
+<footer class="site">
+  Bartholomew Jordan · <a href="https://github.com/bartholomewtj">github.com/bartholomewtj</a>
+</footer>
+</body>
+</html>
